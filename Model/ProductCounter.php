@@ -23,11 +23,6 @@ class ProductCounter
 
     private const CACHE_LIFETIME = 3600;
 
-    /**
-     * @var array<string, array<string, int>>
-     */
-    private array $counts = [];
-
     public function __construct(
         private readonly ProductCollectionFactory $productCollectionFactory,
         private readonly Visibility $visibility,
@@ -41,23 +36,6 @@ class ProductCounter
 
     /**
      * @param AbstractAttribute $attribute
-     * @param string $optionValue
-     * @param StoreInterface $store
-     * @param Category|null $category
-     * @return int
-     */
-    public function getProductCount(
-        AbstractAttribute $attribute,
-        string $optionValue,
-        StoreInterface $store,
-        ?Category $category = null
-    ): int {
-        $counts = $this->getCounts($attribute, $store, $category);
-        return $counts[$optionValue] ?? 0;
-    }
-
-    /**
-     * @param AbstractAttribute $attribute
      * @param StoreInterface $store
      * @param Category|null $category
      * @return array<string, int>
@@ -67,9 +45,6 @@ class ProductCounter
         $storeId = (int)$store->getId();
         $categoryId = $category ? (int)$category->getId() : 0;
         $cacheKey = implode('_', [self::CACHE_PREFIX, (int)$attribute->getAttributeId(), $storeId, $categoryId]);
-        if (isset($this->counts[$cacheKey])) {
-            return $this->counts[$cacheKey];
-        }
 
         $counts = $this->loadFromCache($cacheKey);
         if ($counts === null) {
@@ -77,7 +52,6 @@ class ProductCounter
             $this->saveToCache($cacheKey, $counts, $categoryId);
         }
 
-        $this->counts[$cacheKey] = $counts;
         return $counts;
     }
 

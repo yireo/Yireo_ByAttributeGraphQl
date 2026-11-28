@@ -11,6 +11,7 @@ use Magento\Framework\GraphQl\Exception\GraphQlNoSuchEntityException;
 use Magento\Framework\GraphQl\Query\ResolverInterface;
 use Magento\Framework\GraphQl\Schema\Type\ResolveInfo;
 use Magento\Store\Api\Data\StoreInterface;
+use Yireo\ByAttributeGraphQl\Model\AttributeOptionCountsFactory;
 use Yireo\ByAttributeGraphQl\Model\AttributeValidator;
 use Yireo\ByAttributeGraphQl\Model\CategoryValidator;
 
@@ -18,7 +19,8 @@ class ProductAttribute implements ResolverInterface
 {
     public function __construct(
         private readonly AttributeValidator $attributeValidator,
-        private readonly CategoryValidator $categoryValidator
+        private readonly CategoryValidator $categoryValidator,
+        private readonly AttributeOptionCountsFactory $attributeOptionCountsFactory
     ) {
     }
 
@@ -67,6 +69,11 @@ class ProductAttribute implements ResolverInterface
     private function getOptionsData(AbstractAttribute $attribute, StoreInterface $store, ?Category $category): array
     {
         $attribute->setStoreId((int)$store->getId());
+        $optionCounts = $this->attributeOptionCountsFactory->create([
+            'attribute' => $attribute,
+            'store' => $store,
+            'category' => $category,
+        ]);
 
         $optionsData = [];
         foreach ($attribute->getOptions() as $option) {
@@ -79,8 +86,7 @@ class ProductAttribute implements ResolverInterface
                 'label' => (string)$option->getLabel(),
                 'value' => $optionValue,
                 'attribute' => $attribute,
-                'store' => $store,
-                'category' => $category,
+                'option_counts' => $optionCounts,
             ];
         }
 

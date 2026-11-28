@@ -3,23 +3,16 @@ declare(strict_types=1);
 
 namespace Yireo\ByAttributeGraphQl\Model\Resolver;
 
-use Magento\Catalog\Model\Category;
 use Magento\Eav\Model\Entity\Attribute\AbstractAttribute;
 use Magento\Framework\Exception\LocalizedException;
 use Magento\Framework\GraphQl\Config\Element\Field;
 use Magento\Framework\GraphQl\Exception\GraphQlNoSuchEntityException;
 use Magento\Framework\GraphQl\Query\ResolverInterface;
 use Magento\Framework\GraphQl\Schema\Type\ResolveInfo;
-use Magento\Store\Api\Data\StoreInterface;
-use Yireo\ByAttributeGraphQl\Model\ProductCounter;
+use Yireo\ByAttributeGraphQl\Model\AttributeOptionCounts;
 
 class ProductCount implements ResolverInterface
 {
-    public function __construct(
-        private readonly ProductCounter $productCounter
-    ) {
-    }
-
     /**
      * @param Field $field
      * @param mixed $context
@@ -41,19 +34,12 @@ class ProductCount implements ResolverInterface
             throw new GraphQlNoSuchEntityException(__('No such option could be found'));
         }
 
-        $store = $value['store'] ?? null;
-        if (!$store instanceof StoreInterface) {
-            throw new LocalizedException(__('"store" value should be specified'));
+        $optionCounts = $value['option_counts'] ?? null;
+        if (!$optionCounts instanceof AttributeOptionCounts) {
+            throw new LocalizedException(__('"option_counts" value should be specified'));
         }
 
-        $category = $value['category'] ?? null;
-
-        return $this->productCounter->getProductCount(
-            $attribute,
-            $optionValue,
-            $store,
-            $category instanceof Category ? $category : null
-        );
+        return $optionCounts->getCount($optionValue);
     }
 
     /**
