@@ -3,8 +3,10 @@ declare(strict_types=1);
 
 namespace Yireo\ByAttributeGraphQl\Test\Unit\Model;
 
+use Magento\Catalog\Model\Product;
 use Magento\Eav\Model\Config as EavConfig;
 use Magento\Eav\Model\Entity\Attribute;
+use Magento\Framework\Exception\LocalizedException;
 use Magento\Framework\GraphQl\Exception\GraphQlInputException;
 use Magento\Framework\GraphQl\Exception\GraphQlNoSuchEntityException;
 use PHPUnit\Framework\Attributes\DataProvider;
@@ -54,6 +56,25 @@ class AttributeValidatorTest extends TestCase
         (new AttributeValidator($eavConfig))->getValidAttribute('1');
     }
 
+    public function testFailingLookupIsNotFound(): void
+    {
+        $eavConfig = $this->createMock(EavConfig::class);
+        $eavConfig->method('getAttribute')->willThrowException(new LocalizedException(__('Broken')));
+
+        $this->expectException(GraphQlNoSuchEntityException::class);
+        $this->expectExceptionMessage('No such attribute could be found');
+        (new AttributeValidator($eavConfig))->getValidAttribute('color');
+    }
+
+    public function testLookupUsesProductEntity(): void
+    {
+        $eavConfig = $this->createMock(EavConfig::class);
+        $eavConfig->expects($this->once())->method('getAttribute')->with(Product::ENTITY, 'color')->willReturn(false);
+
+        $this->expectException(GraphQlNoSuchEntityException::class);
+        (new AttributeValidator($eavConfig))->getValidAttribute('color');
+    }
+
     /**
      * @return array<string, array{array<string, mixed>, bool}>
      */
@@ -74,6 +95,23 @@ class AttributeValidatorTest extends TestCase
             ],
             'text input' => [
                 ['attribute_id' => 10, 'frontend_input' => 'text', 'is_filterable' => 1],
+                false,
+            ],
+            'boolean input' => [
+                ['attribute_id' => 10, 'frontend_input' => 'boolean', 'is_filterable' => 1],
+                false,
+            ],
+            'price input' => [
+                ['attribute_id' => 10, 'frontend_input' => 'price', 'is_filterable' => 1],
+                false,
+            ],
+            'not filterable in search either' => [
+                [
+                    'attribute_id' => 10,
+                    'frontend_input' => 'multiselect',
+                    'is_filterable' => 0,
+                    'is_filterable_in_search' => 0,
+                ],
                 false,
             ],
             'missing attribute' => [

@@ -3,6 +3,7 @@ declare(strict_types=1);
 
 namespace Yireo\ByAttributeGraphQl\Test\Integration;
 
+use Magento\Catalog\Model\Product;
 use Magento\Catalog\Model\Product\Action as ProductAction;
 use Magento\Catalog\Model\Product\Attribute\Source\Status;
 use Magento\Catalog\Model\Product\Visibility;
@@ -11,11 +12,15 @@ use Magento\Catalog\Test\Fixture\Category as CategoryFixture;
 use Magento\Catalog\Test\Fixture\MultiselectAttribute as MultiselectAttributeFixture;
 use Magento\Catalog\Test\Fixture\Product as ProductFixture;
 use Magento\Catalog\Test\Fixture\SelectAttribute as SelectAttributeFixture;
+use Magento\Framework\App\CacheInterface;
 use Magento\Framework\GraphQl\Schema\Type\TypeRegistry;
 use Magento\Framework\Indexer\IndexerRegistry;
 use Magento\Framework\Serialize\SerializerInterface;
+use Magento\Framework\Webapi\Request as WebapiRequest;
 use Magento\GraphQl\Service\GraphQlRequest;
+use Magento\Store\Test\Fixture\Store as StoreFixture;
 use Magento\TestFramework\Fixture\AppArea;
+use Magento\TestFramework\Fixture\Config;
 use Magento\TestFramework\Fixture\DataFixture;
 use Magento\TestFramework\Fixture\DataFixtureStorageManager;
 use Magento\TestFramework\Fixture\DbIsolation;
@@ -242,6 +247,203 @@ class ProductAttributeQueryTest extends TestCase
         $this->assertErrorMessage(self::CATEGORY_NOT_FOUND, $result);
     }
 
+    #[
+        DataFixture(SelectAttributeFixture::class, [
+            'attribute_code' => 'yireo_bagql_fields',
+            'default_frontend_label' => 'Yireo BAGQL Fields',
+            'is_filterable' => 1,
+        ], 'attr'),
+    ]
+    public function testAttributeFieldsAreReturned(): void
+    {
+        $result = $this->query(
+            '{ productAttribute(code: "yireo_bagql_fields") { id code label default_value options { label value } } }'
+        );
+        $this->assertArrayNotHasKey('errors', $result, (string)json_encode($result));
+
+        $attribute = $this->getFixture('attr');
+        $data = $result['data']['productAttribute'];
+        $this->assertSame((string)$attribute->getAttributeId(), $data['id']);
+        $this->assertSame('yireo_bagql_fields', $data['code']);
+        $this->assertSame('Yireo BAGQL Fields', $data['label']);
+        $this->assertSame('', $data['default_value']);
+        $this->assertSame([
+            ['label' => 'option_1', 'value' => (string)$attribute->getData('option_1')],
+            ['label' => 'option_2', 'value' => (string)$attribute->getData('option_2')],
+        ], $data['options']);
+    }
+
+    #[
+        DataFixture(StoreFixture::class, as: 'store'),
+        DataFixture(SelectAttributeFixture::class, [
+            'attribute_code' => 'yireo_bagql_label',
+            'default_frontend_label' => 'Yireo BAGQL Default Label',
+            'frontend_labels' => [['store_id' => '$store.id$', 'label' => 'Yireo BAGQL Store Label']],
+            'is_filterable' => 1,
+        ], 'attr'),
+    ]
+    public function testStoreLabelIsReturnedForStoreView(): void
+    {
+        $result = $this->query(
+            '{ productAttribute(code: "yireo_bagql_label") { label } }',
+            ['Store' => (string)$this->getFixture('store')->getCode()]
+        );
+        $this->assertArrayNotHasKey('errors', $result, (string)json_encode($result));
+        $this->assertSame('Yireo BAGQL Store Label', $result['data']['productAttribute']['label']);
+    }
+
+    #[
+        DataFixture(SelectAttributeFixture::class, [
+            'attribute_code' => 'yireo_bagql_search',
+            'is_filterable' => 0,
+            'is_filterable_in_search' => 1,
+        ], 'attr'),
+    ]
+    public function testAttributeFilterableInSearchIsFound(): void
+    {
+        $result = $this->query('{ productAttribute(code: "yireo_bagql_search") { code } }');
+        $this->assertArrayNotHasKey('errors', $result, (string)json_encode($result));
+        $this->assertSame('yireo_bagql_search', $result['data']['productAttribute']['code']);
+    }
+
+    public function testMissingAttributeCodeIsRejected(): void
+    {
+        $result = $this->query('{ productAttribute { id } }');
+        $this->assertErrorMessage('You should specify a product attribute code (like "color").', $result);
+    }
+
+    #[
+        DataFixture(SelectAttributeFixture::class, [
+            'attribute_code' => 'yireo_bagql_root',
+            'is_filterable' => 1,
+        ], 'attr'),
+    ]
+    public function testRootCategoryOfStoreIsAccepted(): void
+    {
+        $result = $this->query('{ productAttribute(code: "yireo_bagql_root", category_id: 2) { code } }');
+        $this->assertArrayNotHasKey('errors', $result, (string)json_encode($result));
+        $this->assertSame('yireo_bagql_root', $result['data']['productAttribute']['code']);
+
+        $result = $this->query('{ productAttribute(code: "yireo_bagql_root", category_id: 1) { code } }');
+        $this->assertErrorMessage(self::CATEGORY_NOT_FOUND, $result);
+    }
+
+    #[
+        DataFixture(SelectAttributeFixture::class, [
+            'attribute_code' => 'yireo_bagql_stock',
+            'is_filterable' => 1,
+        ], 'attr'),
+        DataFixture(CategoryFixture::class, as: 'category'),
+        DataFixture(ProductFixture::class, [
+            'category_ids' => ['$category.id$'],
+            'custom_attributes' => ['tax_class_id' => '2', 'yireo_bagql_stock' => '$attr.option_1$'],
+        ], 'p1'),
+        DataFixture(ProductFixture::class, [
+            'category_ids' => ['$category.id$'],
+            'custom_attributes' => ['tax_class_id' => '2', 'yireo_bagql_stock' => '$attr.option_1$'],
+            'extension_attributes' => ['stock_item' => ['qty' => 0, 'is_in_stock' => false]],
+        ], 'p2'),
+    ]
+    public function testOutOfStockProductsAreNotCounted(): void
+    {
+        $this->reindexProducts(['p1', 'p2']);
+        $categoryId = (int)$this->getFixture('category')->getId();
+
+        $counts = $this->getCounts($this->query(
+            '{ productAttribute(code: "yireo_bagql_stock", category_id: ' . $categoryId . ') '
+            . '{ options { label value product_count } } }'
+        ));
+        $this->assertSame(['option_1' => 1, 'option_2' => 0], $counts);
+    }
+
+    #[
+        Config('cataloginventory/options/show_out_of_stock', 1, 'store', 'default'),
+        DataFixture(SelectAttributeFixture::class, [
+            'attribute_code' => 'yireo_bagql_shown',
+            'is_filterable' => 1,
+        ], 'attr'),
+        DataFixture(CategoryFixture::class, as: 'category'),
+        DataFixture(ProductFixture::class, [
+            'category_ids' => ['$category.id$'],
+            'custom_attributes' => ['tax_class_id' => '2', 'yireo_bagql_shown' => '$attr.option_1$'],
+        ], 'p1'),
+        DataFixture(ProductFixture::class, [
+            'category_ids' => ['$category.id$'],
+            'custom_attributes' => ['tax_class_id' => '2', 'yireo_bagql_shown' => '$attr.option_1$'],
+            'extension_attributes' => ['stock_item' => ['qty' => 0, 'is_in_stock' => false]],
+        ], 'p2'),
+    ]
+    public function testOutOfStockProductsAreCountedWhenShownInFrontend(): void
+    {
+        $this->reindexProducts(['p1', 'p2']);
+        $categoryId = (int)$this->getFixture('category')->getId();
+
+        $counts = $this->getCounts($this->query(
+            '{ productAttribute(code: "yireo_bagql_shown", category_id: ' . $categoryId . ') '
+            . '{ options { label value product_count } } }'
+        ));
+        $this->assertSame(['option_1' => 2, 'option_2' => 0], $counts);
+    }
+
+    #[
+        DataFixture(SelectAttributeFixture::class, [
+            'attribute_code' => 'yireo_bagql_anchor',
+            'is_filterable' => 1,
+        ], 'attr'),
+        DataFixture(CategoryFixture::class, as: 'parent'),
+        DataFixture(CategoryFixture::class, ['parent_id' => '$parent.id$'], 'child'),
+        DataFixture(ProductFixture::class, [
+            'category_ids' => ['$parent.id$'],
+            'custom_attributes' => ['tax_class_id' => '2', 'yireo_bagql_anchor' => '$attr.option_1$'],
+        ], 'p1'),
+        DataFixture(ProductFixture::class, [
+            'category_ids' => ['$child.id$'],
+            'custom_attributes' => ['tax_class_id' => '2', 'yireo_bagql_anchor' => '$attr.option_2$'],
+        ], 'p2'),
+    ]
+    public function testAnchorCategoryCountsProductsOfChildCategories(): void
+    {
+        $this->reindexProducts(['p1', 'p2']);
+
+        $counts = $this->getCounts($this->query(
+            '{ productAttribute(code: "yireo_bagql_anchor", category_id: ' . (int)$this->getFixture('parent')->getId()
+            . ') { options { label value product_count } } }'
+        ));
+        $this->assertSame(['option_1' => 1, 'option_2' => 1], $counts);
+
+        $counts = $this->getCounts($this->query(
+            '{ productAttribute(code: "yireo_bagql_anchor", category_id: ' . (int)$this->getFixture('child')->getId()
+            . ') { options { label value product_count } } }'
+        ));
+        $this->assertSame(['option_1' => 0, 'option_2' => 1], $counts);
+    }
+
+    #[
+        DataFixture(SelectAttributeFixture::class, [
+            'attribute_code' => 'yireo_bagql_request',
+            'is_filterable' => 1,
+        ], 'attr'),
+        DataFixture(ProductFixture::class, [
+            'custom_attributes' => ['tax_class_id' => '2', 'yireo_bagql_request' => '$attr.option_1$'],
+        ], 'p1'),
+    ]
+    public function testCountsAreReloadedForEveryRequest(): void
+    {
+        $this->reindexProducts(['p1']);
+        $query = '{ productAttribute(code: "yireo_bagql_request") { options { label value product_count } } }';
+        $this->assertSame(['option_1' => 1, 'option_2' => 0], $this->getCounts($this->query($query)));
+
+        Bootstrap::getObjectManager()->get(ProductAction::class)->updateAttributes(
+            [(int)$this->getFixture('p1')->getId()],
+            ['yireo_bagql_request' => $this->getFixture('attr')->getData('option_2')],
+            0
+        );
+        $this->reindexProducts(['p1']);
+        Bootstrap::getObjectManager()->get(CacheInterface::class)->clean([Product::CACHE_TAG]);
+
+        $this->assertSame(['option_1' => 0, 'option_2' => 1], $this->getCounts($this->query($query)));
+    }
+
     /**
      * @param string[] $productFixtureNames
      * @return void
@@ -289,14 +491,16 @@ class ProductAttributeQueryTest extends TestCase
 
     /**
      * @param string $query
+     * @param array<string, string> $headers
      * @return array<string, mixed>
      */
-    private function query(string $query): array
+    private function query(string $query, array $headers = []): array
     {
         $objectManager = Bootstrap::getObjectManager();
         $objectManager->get(TypeRegistry::class)->_resetState();
+        $objectManager->get(WebapiRequest::class)->getHeaders()->clearHeaders();
         // @phpstan-ignore class.notFound
-        $response = $objectManager->create(GraphQlRequest::class)->send($query);
+        $response = $objectManager->create(GraphQlRequest::class)->send($query, [], '', $headers);
 
         return $objectManager->get(SerializerInterface::class)->unserialize($response->getContent());
     }
