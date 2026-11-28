@@ -1,0 +1,18 @@
+{
+    "name": "yireo/magento2-byattribute-graph-ql-test-fixture",
+    "version": "1.0.0",
+    "description": "Test fixture for Yireo_ByAttributeGraphQl: Creates a product attribute, a category and products for the Playwright tests. Do not install in production.",
+    "type": "magento2-module",
+    "require": {
+        "yireo/magento2-byattribute-graph-ql": "*"
+    },
+    "license": "OSL-3.0",
+    "autoload": {
+        "files": [
+            "registration.php"
+        ],
+        "psr-4": {
+            "Yireo\\ByAttributeGraphQlTestFixture\\": ""
+        }
+    }
+}
