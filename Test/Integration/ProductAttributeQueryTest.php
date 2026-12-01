@@ -7,12 +7,14 @@ use Magento\Catalog\Model\Product;
 use Magento\Catalog\Model\Product\Action as ProductAction;
 use Magento\Catalog\Model\Product\Attribute\Source\Status;
 use Magento\Catalog\Model\Product\Visibility;
+use Magento\Catalog\Model\ResourceModel\Attribute as AttributeResource;
 use Magento\Catalog\Model\ResourceModel\Product\Website as ProductWebsiteResource;
 use Magento\Catalog\Test\Fixture\Category as CategoryFixture;
 use Magento\Catalog\Test\Fixture\MultiselectAttribute as MultiselectAttributeFixture;
 use Magento\Catalog\Test\Fixture\Product as ProductFixture;
 use Magento\Catalog\Test\Fixture\SelectAttribute as SelectAttributeFixture;
 use Magento\Framework\App\CacheInterface;
+use Magento\Framework\App\ResourceConnection;
 use Magento\Framework\GraphQl\Schema\Type\TypeRegistry;
 use Magento\Framework\Indexer\IndexerRegistry;
 use Magento\Framework\Serialize\SerializerInterface;
@@ -278,12 +280,22 @@ class ProductAttributeQueryTest extends TestCase
         DataFixture(SelectAttributeFixture::class, [
             'attribute_code' => 'yireo_bagql_label',
             'default_frontend_label' => 'Yireo BAGQL Default Label',
-            'frontend_labels' => [['store_id' => '$store.id$', 'label' => 'Yireo BAGQL Store Label']],
             'is_filterable' => 1,
         ], 'attr'),
     ]
     public function testStoreLabelIsReturnedForStoreView(): void
     {
+        $objectManager = Bootstrap::getObjectManager();
+        $resourceConnection = $objectManager->get(ResourceConnection::class);
+        $resourceConnection->getConnection()->insert($resourceConnection->getTableName('eav_attribute_label'), [
+            'attribute_id' => (int)$this->getFixture('attr')->getAttributeId(),
+            'store_id' => (int)$this->getFixture('store')->getId(),
+            'value' => 'Yireo BAGQL Store Label',
+        ]);
+        if (method_exists($objectManager, 'removeSharedInstance')) {
+            $objectManager->removeSharedInstance(AttributeResource::class);
+        }
+
         $result = $this->query(
             '{ productAttribute(code: "yireo_bagql_label") { label } }',
             ['Store' => (string)$this->getFixture('store')->getCode()]
