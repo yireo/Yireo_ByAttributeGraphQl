@@ -6,6 +6,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.0.1] - 10 December 2026
+### Fixed
+- Stale `product_count` values after a product reindex, for example when a product went out of stock, because cached counts and GraphQL responses are now cleaned along with product cache tags
+- Product counts from earlier requests being reused in long-running processes like the GraphQL Application Server, because counts are now loaded once per `productAttribute` query
+
 ## [1.0.0] - 25 November 2026
 ### Added
 - The `productAttribute` query is now cacheable in the GraphQL full page cache, and product counts are cached per attribute, store and category
